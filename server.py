@@ -31,6 +31,23 @@ app = Flask(__name__)
 client = None
 
 
+# Rotation applied to images whose orientation is swapped relative to the display.
+# PIL's rotate() treats positive angles as counter-clockwise.
+ROTATION_ANGLES = {"cw": -90, "ccw": 90}
+DEFAULT_ROTATION_DIRECTION = "cw"
+
+# Accepted spellings for boolean environment variables
+TRUE_VALUES = ("1", "true", "yes", "on")
+FALSE_VALUES = ("0", "false", "no", "off", "")
+
+# Supported grayscale modes and the exact pixel values the Waveshare 4-gray
+# driver (getbuffer_4Gray) maps correctly: black, dark gray, light gray, white.
+SUPPORTED_GRAY_LEVELS = (2, 4)
+DEFAULT_GRAY_LEVELS = 2
+FOUR_GRAY_VALUES = (0x00, 0x80, 0xC0, 0xFF)
+FOUR_GRAY_DRIVER_METHODS = ("init_4Gray", "getbuffer_4Gray", "display_4Gray")
+
+
 class DisplayClient:
     """Manages e-ink display updates from generated images."""
 
@@ -39,9 +56,82 @@ class DisplayClient:
         self._DISPLAY_OFFSET_X = int(os.environ.get("DISPLAY_OFFSET_X", 0))
         self._DISPLAY_OFFSET_Y = int(os.environ.get("DISPLAY_OFFSET_Y", 0))
         self._BACKGROUND_COLOUR = (255, 255, 255)
+        self._ROTATION_DIRECTION = self._read_rotation_direction()
+        self._ROTATE_180 = self._read_rotate_180()
         self.epd = EPD()
+        self._GRAY_LEVELS = self._read_gray_levels()
 
-        logger.info(f"Display client initialized with dimensions {self.epd.width}x{self.epd.height}")
+        logger.info(
+            f"Display client initialized with dimensions {self.epd.width}x{self.epd.height}, "
+            f"rotation direction {self._ROTATION_DIRECTION}, rotate 180 {self._ROTATE_180}, "
+            f"{self._GRAY_LEVELS} gray levels"
+        )
+
+    @staticmethod
+    def _read_rotate_180():
+        """
+        Read DISPLAY_ROTATE_180 from the environment.
+
+        Returns:
+            True if the display is mounted upside down. Invalid values fall back
+            to False with a warning.
+        """
+        value = os.environ.get("DISPLAY_ROTATE_180", "false")
+        normalized = value.strip().lower()
+        if normalized in TRUE_VALUES:
+            return True
+        if normalized not in FALSE_VALUES:
+            logger.warning(f"Invalid DISPLAY_ROTATE_180 '{value}', expected true or false; using false")
+        return False
+
+    @staticmethod
+    def _read_rotation_direction():
+        """
+        Read DISPLAY_ROTATION_DIRECTION from the environment.
+
+        Returns:
+            "cw" or "ccw". Invalid values fall back to the default with a warning.
+        """
+        value = os.environ.get("DISPLAY_ROTATION_DIRECTION", DEFAULT_ROTATION_DIRECTION)
+        direction = value.strip().lower()
+        if direction not in ROTATION_ANGLES:
+            logger.warning(
+                f"Invalid DISPLAY_ROTATION_DIRECTION '{value}', expected one of "
+                f"{sorted(ROTATION_ANGLES)}; using '{DEFAULT_ROTATION_DIRECTION}'"
+            )
+            direction = DEFAULT_ROTATION_DIRECTION
+        return direction
+
+    def _read_gray_levels(self):
+        """
+        Read DISPLAY_GRAY_LEVELS from the environment and check driver support.
+
+        Returns:
+            2 or 4. Falls back to 2 with a warning if the value is invalid or the
+            EPD driver does not provide the 4-gray methods.
+        """
+        value = os.environ.get("DISPLAY_GRAY_LEVELS", str(DEFAULT_GRAY_LEVELS))
+        try:
+            levels = int(value)
+        except ValueError:
+            levels = None
+        if levels not in SUPPORTED_GRAY_LEVELS:
+            logger.warning(
+                f"Invalid DISPLAY_GRAY_LEVELS '{value}', expected one of "
+                f"{list(SUPPORTED_GRAY_LEVELS)}; using {DEFAULT_GRAY_LEVELS}"
+            )
+            return DEFAULT_GRAY_LEVELS
+
+        if levels == 4:
+            missing = [m for m in FOUR_GRAY_DRIVER_METHODS if not hasattr(self.epd, m)]
+            if missing:
+                logger.warning(
+                    f"EPD driver does not support 4 gray levels (missing {missing}); "
+                    f"falling back to 2"
+                )
+                return 2
+
+        return levels
 
     def prepare_image(self, uploaded_image):
         """
@@ -53,49 +143,77 @@ class DisplayClient:
         Returns:
             PIL.Image ready for display
         """
-        # Create a blank canvas
-        img = Image.new(
-            "RGB", (self.epd.width, self.epd.height), self._BACKGROUND_COLOUR
-        )
+        size = (self.epd.width, self.epd.height)
 
         # Get dimensions of uploaded image
         fetched_width, fetched_height = uploaded_image.size
         logger.info(f"Uploaded image dimensions: {fetched_width}x{fetched_height}")
+
+        # Compose the image as the viewer should see it, on a display-sized canvas
+        content = Image.new("RGB", size, self._BACKGROUND_COLOUR)
 
         # Check if image fits within display dimensions
         if (
             fetched_width <= self.epd.width
             and fetched_height <= self.epd.height
         ):
-            # Paste the image into the canvas
-            img.paste(
-                uploaded_image,
-                (0 + self._DISPLAY_OFFSET_X, 0 + self._DISPLAY_OFFSET_Y),
-            )
-            logger.info(
-                f"Image pasted at offset ({self._DISPLAY_OFFSET_X}, {self._DISPLAY_OFFSET_Y})"
-            )
-        elif ( 
+            content.paste(uploaded_image, (0, 0))
+        elif (
             fetched_width <= self.epd.height
             and fetched_height <= self.epd.width
         ):
             # If image is rotated, rotate it back to fit display dimensions
-            uploaded_image = uploaded_image.rotate(90, expand=True)
-            img.paste(
-                uploaded_image,
-                (0 + self._DISPLAY_OFFSET_X, 0 + self._DISPLAY_OFFSET_Y),
+            uploaded_image = uploaded_image.rotate(
+                ROTATION_ANGLES[self._ROTATION_DIRECTION], expand=True
             )
-            logger.info(
-                f"Rotated and pasted image at offset ({self._DISPLAY_OFFSET_X}, {self._DISPLAY_OFFSET_Y})"
-            )
-
+            content.paste(uploaded_image, (0, 0))
+            logger.info(f"Rotated image 90 degrees {self._ROTATION_DIRECTION}")
         else:
             logger.warning(
                 f"Image too large ({fetched_width}x{fetched_height}) for display "
                 f"({self.epd.width}x{self.epd.height}), returning blank canvas"
             )
+            return content
+
+        # Turn the whole composition over for displays mounted upside down
+        if self._ROTATE_180:
+            content = content.rotate(180)
+            logger.info("Rotated image 180 degrees for upside-down mounting")
+
+        # Apply the offset last, in the panel's own coordinates, so offsets found
+        # with /api/calibrate stay valid whichever way up the display is mounted
+        img = Image.new("RGB", size, self._BACKGROUND_COLOUR)
+        img.paste(content, (self._DISPLAY_OFFSET_X, self._DISPLAY_OFFSET_Y))
+        logger.info(
+            f"Image pasted at offset ({self._DISPLAY_OFFSET_X}, {self._DISPLAY_OFFSET_Y})"
+        )
 
         return img
+
+    @staticmethod
+    def _quantize_4gray(image):
+        """
+        Reduce an image to the four gray values the 4-gray driver expects.
+
+        Uses Floyd-Steinberg dithering so gradients and photos keep their tone.
+
+        Args:
+            image: PIL.Image in any mode
+
+        Returns:
+            PIL.Image in mode "L" containing only FOUR_GRAY_VALUES
+        """
+        palette_image = Image.new("P", (1, 1))
+        palette_image.putpalette([v for value in FOUR_GRAY_VALUES for v in (value,) * 3])
+
+        # Image.Dither only exists in Pillow >= 9.1; older Raspberry Pi OS releases ship 8.x
+        floyd_steinberg = getattr(Image, "Dither", Image).FLOYDSTEINBERG
+
+        return (
+            image.convert("RGB")
+            .quantize(palette=palette_image, dither=floyd_steinberg)
+            .convert("L")
+        )
 
     def display_image(self, image):
         """
@@ -105,11 +223,19 @@ class DisplayClient:
             image: PIL.Image to display
         """
         try:
-            logger.info("Initializing e-ink display")
-            self.epd.init()
+            if self._GRAY_LEVELS == 4:
+                logger.info("Initializing e-ink display in 4-gray mode")
+                self.epd.init_4Gray()
 
-            logger.info("Displaying image")
-            self.epd.display(self.epd.getbuffer(image))
+                logger.info("Displaying image")
+                quantized = self._quantize_4gray(image)
+                self.epd.display_4Gray(self.epd.getbuffer_4Gray(quantized))
+            else:
+                logger.info("Initializing e-ink display")
+                self.epd.init()
+
+                logger.info("Displaying image")
+                self.epd.display(self.epd.getbuffer(image))
 
             logger.info("Putting display to sleep")
             self.epd.sleep()
