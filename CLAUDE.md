@@ -47,6 +47,7 @@ EPD driver files (`epd.py`, `epdconfig.py`) are downloaded by `init.sh` from the
 ## API Endpoints
 
 - **POST /api/display** — Upload an image (multipart `image` field) to display on the e-ink screen
+- **POST /api/clear** — Clear the screen to white using the driver's `Clear()` (black-and-white mode; falls back to a blank canvas if the driver lacks `Clear()`)
 - **GET /api/dimension** — Returns display dimensions as `{"width": N, "height": N}`
 - **POST /api/calibrate** — Run a 20-iteration display calibration sequence (blocking, ~200s) to determine optimal `DISPLAY_OFFSET_X`/`DISPLAY_OFFSET_Y` values
 
@@ -81,6 +82,7 @@ No automated test suite exists. Manual testing via curl:
 ```bash
 curl http://localhost:5000/api/dimension
 curl -X POST -F "image=@test.png" http://localhost:5000/api/display
+curl -X POST http://localhost:5000/api/clear
 curl -X POST http://localhost:5000/api/calibrate
 ```
 

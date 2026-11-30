@@ -222,6 +222,40 @@ curl -X POST http://raspberrypi.local:5000/api/display \
   -F "image=@dashboard.png"
 ```
 
+### POST /api/clear
+
+Clears the display to white. Use this instead of uploading a blank image.
+
+This uses the Waveshare driver's own `Clear()` routine, which does a full refresh and removes ghosting left by earlier images. It always runs in black-and-white mode, even when `DISPLAY_GRAY_LEVELS=4`. If the driver has no `Clear()` method, a blank white image is displayed instead.
+
+**Request:**
+- Method: `POST`
+- No parameters required
+
+**Response (Success):**
+```json
+{
+  "success": true,
+  "message": "Display cleared successfully"
+}
+```
+
+**Response (Error):**
+```json
+{
+  "error": "Error description"
+}
+```
+
+**Status Codes:**
+- `200`: Success
+- `500`: Server error (display not initialized, hardware failure, etc.)
+
+**Example:**
+```bash
+curl -X POST http://raspberrypi.local:5000/api/clear
+```
+
 ### GET /api/dimension
 
 Returns the configured display dimensions.

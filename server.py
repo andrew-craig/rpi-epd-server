@@ -244,6 +244,39 @@ class DisplayClient:
             logger.error(f"Error displaying image: {e}")
             raise
 
+    def clear(self):
+        """
+        Clear the e-ink screen to white.
+
+        Uses the driver's own Clear() routine, which does a full refresh and
+        removes ghosting. The display is always initialized in black-and-white
+        mode for this, since Clear() writes 1-bit frame data even when
+        DISPLAY_GRAY_LEVELS is 4. Drivers without Clear() fall back to
+        displaying a blank white canvas.
+        """
+        try:
+            if hasattr(self.epd, "Clear"):
+                logger.info("Initializing e-ink display")
+                self.epd.init()
+
+                logger.info("Clearing display")
+                self.epd.Clear()
+
+                logger.info("Putting display to sleep")
+                self.epd.sleep()
+            else:
+                logger.warning("EPD driver has no Clear() method; displaying blank canvas")
+                blank = Image.new(
+                    "RGB", (self.epd.width, self.epd.height), self._BACKGROUND_COLOUR
+                )
+                self.display_image(blank)
+
+            logger.info("Display cleared successfully")
+
+        except Exception as e:
+            logger.error(f"Error clearing display: {e}")
+            raise
+
     def display(self, uploaded_image):
         """
         Prepare and display an uploaded image.
@@ -314,6 +347,30 @@ def api_display():
 
     except Exception as e:
         logger.error(f"Error in /api/display endpoint: {e}")
+        return jsonify({"error": str(e)}), 500
+
+
+@app.route("/api/clear", methods=["POST"])
+def api_clear():
+    """
+    API endpoint to clear the display to white.
+    Takes no parameters.
+    """
+    try:
+        global client
+        if client is None:
+            logger.warning("Display not initialized for clear request")
+            return jsonify({"error": "Display client not initialized"}), 500
+
+        logger.info("Received clear request")
+        client.clear()
+
+        return jsonify(
+            {"success": True, "message": "Display cleared successfully"}
+        ), 200
+
+    except Exception as e:
+        logger.error(f"Error in /api/clear endpoint: {e}")
         return jsonify({"error": str(e)}), 500
 
 
