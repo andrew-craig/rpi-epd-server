@@ -46,6 +46,9 @@ Configuration options:
 | `EPD_FILE` | **Yes** | `epd7in5_V2.py` | Waveshare driver filename for your display model |
 | `DISPLAY_OFFSET_X` | No | `0` | Horizontal offset adjustment in pixels (can be negative) |
 | `DISPLAY_OFFSET_Y` | No | `0` | Vertical offset adjustment in pixels (can be negative) |
+| `DISPLAY_ROTATION_DIRECTION` | No | `cw` | Direction to rotate images whose orientation doesn't match the display: `cw` (clockwise) or `ccw` (counter-clockwise) |
+| `DISPLAY_ROTATE_180` | No | `false` | Set to `true` if the display is mounted upside down; every image is rotated 180 degrees |
+| `DISPLAY_GRAY_LEVELS` | No | `2` | `2` for black and white, `4` for four gray levels (only for displays whose driver supports 4-gray; otherwise falls back to `2`) |
 | `FLASK_HOST` | No | `0.0.0.0` | Server bind address |
 | `FLASK_PORT` | No | `5000` | Server port |
 
@@ -189,6 +192,9 @@ Receives an image file and displays it on the e-ink screen.
 - Images larger than the display will result in a blank screen
 - The server automatically centers the image on the display canvas
 - Use `DISPLAY_OFFSET_X` and `DISPLAY_OFFSET_Y` environment variables to fine-tune positioning
+- Images whose orientation is swapped relative to the display (e.g. 480x800 on an 800x480 display) are rotated 90 degrees in the direction set by `DISPLAY_ROTATION_DIRECTION`
+- With `DISPLAY_ROTATE_180=true`, every image is turned upside down for displays mounted that way. Offsets still apply to the panel's own edges, so values found with `/api/calibrate` don't need changing
+- With `DISPLAY_GRAY_LEVELS=4`, images are dithered to black, dark gray, light gray and white. 4-gray refreshes take longer than black-and-white ones
 
 **Response (Success):**
 ```json
@@ -214,6 +220,40 @@ Receives an image file and displays it on the e-ink screen.
 ```bash
 curl -X POST http://raspberrypi.local:5000/api/display \
   -F "image=@dashboard.png"
+```
+
+### POST /api/clear
+
+Clears the display to white. Use this instead of uploading a blank image.
+
+This uses the Waveshare driver's own `Clear()` routine, which does a full refresh and removes ghosting left by earlier images. It always runs in black-and-white mode, even when `DISPLAY_GRAY_LEVELS=4`. If the driver has no `Clear()` method, a blank white image is displayed instead.
+
+**Request:**
+- Method: `POST`
+- No parameters required
+
+**Response (Success):**
+```json
+{
+  "success": true,
+  "message": "Display cleared successfully"
+}
+```
+
+**Response (Error):**
+```json
+{
+  "error": "Error description"
+}
+```
+
+**Status Codes:**
+- `200`: Success
+- `500`: Server error (display not initialized, hardware failure, etc.)
+
+**Example:**
+```bash
+curl -X POST http://raspberrypi.local:5000/api/clear
 ```
 
 ### GET /api/dimension

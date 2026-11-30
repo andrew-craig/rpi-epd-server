@@ -38,12 +38,16 @@ EPD driver files (`epd.py`, `epdconfig.py`) are downloaded by `init.sh` from the
 | `EPD_FILE` | Yes | — | Waveshare driver filename (e.g. `epd7in5_V2.py`) |
 | `DISPLAY_OFFSET_X` | No | `0` | Horizontal pixel offset for image placement |
 | `DISPLAY_OFFSET_Y` | No | `0` | Vertical pixel offset for image placement |
+| `DISPLAY_ROTATION_DIRECTION` | No | `cw` | Direction (`cw`/`ccw`) to rotate images whose orientation is swapped relative to the display |
+| `DISPLAY_ROTATE_180` | No | `false` | Rotate every image 180 degrees for upside-down mounting |
+| `DISPLAY_GRAY_LEVELS` | No | `2` | `2` (black/white) or `4` (grayscale; falls back to `2` if the driver lacks 4-gray methods) |
 | `FLASK_HOST` | No | `0.0.0.0` | Server bind address |
 | `FLASK_PORT` | No | `5000` | Server port |
 
 ## API Endpoints
 
 - **POST /api/display** — Upload an image (multipart `image` field) to display on the e-ink screen
+- **POST /api/clear** — Clear the screen to white using the driver's `Clear()` (black-and-white mode; falls back to a blank canvas if the driver lacks `Clear()`)
 - **GET /api/dimension** — Returns display dimensions as `{"width": N, "height": N}`
 - **POST /api/calibrate** — Run a 20-iteration display calibration sequence (blocking, ~200s) to determine optimal `DISPLAY_OFFSET_X`/`DISPLAY_OFFSET_Y` values
 
@@ -61,7 +65,7 @@ gunicorn -c gunicorn_config.py server:app
 
 - **Single worker constraint**: Gunicorn is configured with exactly 1 worker to prevent concurrent hardware access to the e-ink display. Do not increase this.
 - **Module-level initialization**: `DisplayClient` is instantiated at module load (`init_client()` at line 233 of `server.py`) for Gunicorn preload compatibility.
-- **Image pipeline**: Images are composited onto a white canvas at the display's native resolution, with configurable X/Y offsets. Images rotated 90 degrees are auto-corrected. Oversized images result in a blank white canvas.
+- **Image pipeline**: Images are composited onto a white canvas at the display's native resolution, with configurable X/Y offsets. Images whose orientation is swapped relative to the display are rotated 90 degrees in the `DISPLAY_ROTATION_DIRECTION` direction. If `DISPLAY_ROTATE_180` is set, the composed canvas is then rotated 180 degrees. Offsets are applied last, in panel coordinates, so calibrated offsets hold for either mounting. Oversized images result in a blank white canvas. In 4-gray mode, the canvas is dithered (Floyd–Steinberg) to the exact values `0x00/0x80/0xC0/0xFF` before `getbuffer_4Gray`, because the Waveshare driver only maps those values correctly.
 
 ## Code Conventions
 
@@ -78,6 +82,7 @@ No automated test suite exists. Manual testing via curl:
 ```bash
 curl http://localhost:5000/api/dimension
 curl -X POST -F "image=@test.png" http://localhost:5000/api/display
+curl -X POST http://localhost:5000/api/clear
 curl -X POST http://localhost:5000/api/calibrate
 ```
 
